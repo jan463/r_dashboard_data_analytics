@@ -1,0 +1,272 @@
+---
+title: "Data Analysis Report"
+author: "Robin Schmid, Jan Gfeller"
+output: html
+self-contained: true # sonst funktioniert das Inhaltsverzeichnis nicht korrekt
+toc: true
+toc_float: true
+toc_depth: 3
+number_sections: true
+execute:
+  echo: false
+  warning: false
+  message: false
+---
+
+# Einleitung
+
+In diesem Report untersuchen wir den Zusammenhang zwischen **Bildungsniveau**, **Lebenserwartung** und **Lebenszufriedenheit** weltweit. Die Daten stammen aus der **OurWorldInData-Datenbank**. 
+
+Die zentrale Fragestellung lautet:
+
+**Wie stark hängen Bildungsniveau (Years of Schooling) und Lebenserwartung mit der Lebenszufriedenheit (Cantril Ladder) zusammen – und haben sich diese Zusammenhänge im Zeitverlauf verändert?**
+
+**Hypothese:** Bildung und Lebenserwartung haben einen positiven Zusammenhang mit der Lebenszufriedenheit, und dieser Zusammenhang ist über die Zeit hinweg stabil geblieben.
+
+Um die Fragestellung zu untersuchen, führten wir eine explorative Datenanalyse durch. Dazu lesen wir die Daten aus verschiedenen Files ein, führen grundlegende Datenbereinigung durch und vereinen die Daten in einem einzigen Dataframe. 
+
+Die Länder sind im Datenset in verschiedene Gruppen eingeteilt, diese untersuchen wir in der erstellten Dashboard App. In diesem Report wird die Fragestellung auf die Gesamtheit der Länder untersucht.
+
+**Datenbasis:**
+
+-   Durchschnittliche Schuljahre pro Land
+-   Lebenserwartung pro Land
+-   Lebenszufriedenheit (Cantril Ladder)
+-   GDP pro Kopf (optional als Kontrollvariable)
+
+Wir werten die Jahre 2011 bis 2023 aus, da erst in diesen Jahren der Happinessscore enthalten ist. Für das Jahr 2024 sind die Daten inkonsistent.
+
+```{r, include=FALSE}
+
+library(tidyverse)
+library(here)
+library(naniar)
+
+# Daten einlesen
+data_gdp <- read.csv(here("Daten", "Daten_input", "gdp-per-capita-worldbank", "gdp-per-capita-worldbank.csv"))
+data_happiness <- read.csv(here("Daten", "Daten_input", "happiness-cantril-ladder", "happiness-cantril-ladder.csv"))
+data_life_expectancy <- read.csv(here("Daten", "Daten_input", "life-expectancy", "life-expectancy.csv"))
+data_schooling <- read.csv(here("Daten", "Daten_input", "years-of-schooling", "years-of-schooling.csv"))
+
+#Datenbereinigung
+gdp_clean <- data_gdp %>%
+  select(country = Entity, 
+         iso_code = Code,
+         year = Year, 
+         gdp_per_capita = 4)
+happiness_clean <- data_happiness %>%
+  select(country = Entity, 
+         iso_code = Code,
+         year = Year, 
+         happiness_score = 4)
+life_clean <- data_life_expectancy %>%
+  select(country = Entity, 
+         iso_code = Code,
+         year = Year, 
+         life_expectancy_years = 4)
+schooling_clean <- data_schooling %>%
+  select(country = Entity, 
+         iso_code = Code,
+         year = Year, 
+         avg_schooling_years = 4)
+
+# Daten zusammenführen
+countries_gdp <- distinct(data_gdp, Entity)
+countries_happy <- distinct(data_happiness, Entity)
+countries_life <- distinct(data_life_expectancy, Entity)
+countries_school <- distinct(data_schooling, Entity)
+
+countries_joined <- countries_gdp %>%
+  inner_join(countries_happy) %>%
+  inner_join(countries_life) %>%
+  inner_join(countries_school) %>%
+  rename(country = Entity)
+
+df_all <- gdp_clean %>%
+  full_join(schooling_clean, by=c("country", "iso_code", "year")) %>%
+  full_join(life_clean, by=c("country", "iso_code", "year")) %>%
+  full_join(happiness_clean, by=c("country", "iso_code", "year")) %>%
+  filter(country %in% countries_joined$country) %>%
+  group_by(country) %>%
+  arrange(country, year) %>%
+  ungroup()
+
+# Filter 2011-2023
+df_all_filtered <- df_all %>% 
+  filter(between(year, 2011, 2023))
+df_all_countries <- df_all_filtered %>% filter(str_length(iso_code) == 3)
+df_all_groups <- df_all_filtered %>% filter(str_length(iso_code) != 3)
+
+```
+
+{{< pagebreak >}}
+
+# Analyse der Korrelationen
+Zuerst wird die Analyse visuell für die drei Features untersucht, um diese dann auszuwerten. Dann werden die Korrelationsfaktoren berechnet. Um die komplette Fragestellung zu untersuchen, analysieren wir danach den Verlauf der Korrelationsfaktoren über mehrere Jahre hinweg. Im Report berechnen wir die spezifischen Korrelationen, während in der App nur eine visuelle Hilfe mittels geom_smooth dargestellt wird.
+
+## Korrelationen pro Feature
+Um die Auswirkungen von einem Feature auf die Lebenszufriedenheit zu untersuchen, starten wir mit einer Visualisierung. Mit einem Scatter Plot erkennt man sofort visuell den Zusammenhang zwischen den Variablen.
+
+### Bildung vs Lebenszufriedenheit
+
+```{r}
+# für plots NAs entfernen
+df_global <- df_all_countries %>%
+  filter(!is.na(happiness_score) & !is.na(avg_schooling_years) &
+  !is.na(life_expectancy_years) & !is.na(gdp_per_capita))
+
+# hist plot erstellen
+ggplot(df_global, aes(x = avg_schooling_years, y = happiness_score)) +
+  geom_point(alpha = 0.6, color = "steelblue") +
+  geom_smooth(method = "lm", color = "black", se = TRUE) +
+  labs(
+  title = "Globale Analyse: Bildung vs. Lebenszufriedenheit (2011-2023)",
+  x = "Durchschnittliche Schuljahre",
+  y = "Lebenszufriedenheit (Cantril Ladder)"
+  ) +
+  theme_minimal() +
+    theme(
+      panel.grid.major = element_line(color = "grey70"),
+      panel.grid.minor = element_line(color = "grey70"),
+      legend.position = "bottom"
+      )
+```
+
+Der Plot zeigt einen klar positiven Trend: Länder mit höherem Bildungsniveau tendieren zu höherer Lebenszufriedenheit. Die lineare Anpassung bestätigt diesen Zusammenhang.
+
+### Lebenserwartung vs Lebenszufriedenheit
+
+```{r}
+# hist plot erstellen
+ggplot(df_global, aes(x = life_expectancy_years, y = happiness_score)) +
+  geom_point(alpha = 0.6, color = "forestgreen") +
+  geom_smooth(method = "lm", color = "black", se = TRUE) +
+  labs(
+  title = "Globale Analyse: Lebenserwartung vs. Lebenszufriedenheit (2011-2023)",
+  x = "Lebenserwartung (Jahre)",
+  y = "Lebenszufriedenheit"
+  ) +
+  theme_minimal() +
+    theme(
+      panel.grid.major = element_line(color = "grey70"),
+      panel.grid.minor = element_line(color = "grey70"),
+      legend.position = "bottom"
+    )
+```
+
+Auch hier zeigt sich ein positiver Zusammenhang: Länder mit höherer Lebenserwartung weisen tendenziell höhere Lebenszufriedenheitswerte auf.
+
+### GDP pro Kopf vs Lebenszufriedenheit
+
+```{r}
+# hist plot erstellen
+ggplot(df_global, aes(x = gdp_per_capita, y = happiness_score)) +
+  geom_point(alpha = 0.6, color = "darkorange") +
+  geom_smooth(method = "lm", color = "black", se = TRUE) +
+  labs(
+  title = "Globale Analyse: GDP pro Kopf vs. Lebenszufriedenheit (2011-2023)",
+  x = "GDP pro Kopf (USD)",
+  y = "Lebenszufriedenheit"
+  ) +
+  theme_minimal() +
+    theme(
+      panel.grid.major = element_line(color = "grey70"),
+      panel.grid.minor = element_line(color = "grey70"),
+      legend.position = "bottom"
+    )
+```
+
+Der wirtschaftliche Wohlstand (GDP pro Kopf) ist auch ein starker Prädiktor für Lebenszufriedenheit, die Verteilung der Punkte zeigt eine deutlich positive Steigung. Die Abflachung der Kurve im höheren GDP Bereich könnte so interpretiert werden, dass wirtschaftlicher Wohlstand nur bis zu einem gewissen Punkt die Lebenszufriedenheit beeinflusst. In einem hohen Bereich scheint der Einfluss weniger stark zu werden.
+
+
+## Korrelationen nummerisch
+
+```{r}
+
+corr_schooling <- cor(df_global$happiness_score, df_global$avg_schooling_years, use = "pairwise.complete.obs")
+corr_life_exp <- cor(df_global$happiness_score, df_global$life_expectancy_years, use = "pairwise.complete.obs")
+corr_gdp_per_capita <- cor(df_global$happiness_score, df_global$gdp_per_capita, use = "pairwise.complete.obs")
+
+```
+
+Bildung (durchschnittliche Schuljahre), Lebenserwartung und GDP pro Kopf sind alle positiv mit Lebenszufriedenheit korreliert.
+Die Korrelationen betragen `r round(corr_schooling, 2)` für Bildung, `r round(corr_life_exp, 2)` für Lebenserwartung und `r round(corr_gdp_per_capita, 2)` für GDP pro Kopf. Dies zeigt eine erhebliche Korrelation für alle 3 Variablen.
+
+
+## Zeitliche Entwicklung der Korrelationen
+
+```{r}
+# korrelationen für plot berechnen
+yearly_correlations <- df_global %>%
+group_by(year) %>%
+summarise(
+corr_schooling = cor(happiness_score, avg_schooling_years, use = "pairwise.complete.obs"),
+corr_life_exp = cor(happiness_score, life_expectancy_years, use = "pairwise.complete.obs"),
+corr_gdp_per_capita = cor(happiness_score, gdp_per_capita, use = "pairwise.complete.obs"),
+.groups = "drop"
+) %>%
+pivot_longer(cols = -year, names_to = "Indikator", values_to = "Korrelationskoeffizient")
+
+ggplot(yearly_correlations, aes(x = year, y = Korrelationskoeffizient, color = Indikator)) +
+  scale_color_discrete(labels = c(
+    corr_schooling = "Durchschnittliche Schuljahre",
+    corr_life_exp = "Lebenserwartung",
+    corr_gdp_per_capita = "BIP pro Kopf")) +
+  geom_line() +
+  geom_point() +
+  scale_y_continuous(limits = c(0, 1)) +
+  labs(
+  title = "Entwicklung der Korrelationen mit Lebenszufriedenheit (2011-2023)",
+  x = "Jahr",
+  y = "Pearson's r",
+  color = "Indikator"
+  ) +
+  theme_minimal() +
+    theme(
+      panel.grid.major = element_line(color = "grey70"),
+      panel.grid.minor = element_line(color = "grey70"),
+      legend.position = "bottom"
+    )
+```
+
+Die Korrelationen bleiben über die Jahre relativ stabil. Während in den Jahren von 2011 bis 2018 die Lebenserwartung die höchste Korrelation zeigte, so sind in den neusten Daten die Korrelationen beinahe identisch.
+
+
+# Fazit 
+## Bewertung Hypothese
+
+Die Analysen bestätigen unsere Hypothese:
+
+-   Bildung und Lebenserwartung stehen global in positivem Zusammenhang mit Lebenszufriedenheit.
+
+-   Wirtschaftlicher Wohlstand (GDP pro Kopf) ist ebenfalls ein starker Prädiktor.
+
+-   Die Zusammenhänge bleiben über die Jahre 2011–2023 relativ stabil.
+
+Diese Ergebnisse unterstreichen die Bedeutung von Bildung, Gesundheit und wirtschaftlicher Entwicklung für die Lebensqualität von Bevölkerung und Gesellschaft.
+
+
+## Herausforderungen
+
+### Dashboard App
+Um eine funktionierende Dashboard App zu erstellen, mussten wir uns zuerst beide intensiv mit der Theorie auseinandersetzen. Bis wir Inhalte in einem Basic-Design anzeigen konnten, mussten wir die Dokumentationen sowie zahlreiche Forenbeiträge und Beispiele studieren. Wir konnten jedoch ein Grundwissen aufbauen und unsere App so stetig weiterentwickeln.
+
+### renv
+Die Implementierung erfolgte schnell, jedoch mussten wir uns dann zuerst vertraut machen mit der Nutzung von renv. 
+Libraries, welche wir zu Testzwecken verwendet haben, entfernten wir zu Ende wieder aus dem renv Verzeichnis, um dieses so clean wie möglich zu halten. Nun begreifen wir das Konzept und können es auch anwenden. 
+
+### Quarto Report
+Mit einer exakten Vorstellung machten wir uns an den Report, bis dieser jedoch auch mit Inhaltsverzeichnis und Struktur mit unserer Vorstellung übereinstimmte, durchstöberten wir wieder einige Dokumentationen und Forenbeiträge. 
+
+
+## Projekt overall
+Durch explorative Datenanalyse mit Visualisierungen sowie eine Dashboard App mit interaktiven Visualisierungen konnten wir unsere Fragestellung ausführlich untersuchen. Wir bestätigten unsere Hypothese. Durch die Erstellung der Dashboard App und des Quarto Reports konnten wir unsere Kenntnisse in R erweitern und bereits gelernte Grundlagen gewinnbringend anwenden.
+
+
+
+
+
+
+
+
+

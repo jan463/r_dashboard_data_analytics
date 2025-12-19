@@ -1,0 +1,11 @@
+.DS_Store
+.Rproj.user
+.Rhistory
+.RData
+.Ruserdata
+
+# Exclude Renv library and staging
+renv/library/
+renv/staging/
+renv/.cache/
+

@@ -1,0 +1,252 @@
+---
+title: "Data Analysis"
+author: "Robin Schmid, Jan Gfeller"
+format: html
+---
+
+
+### Libraries
+```{r}
+library(tidyverse)
+library(here)
+library(naniar)
+```
+
+
+### Data
+```{r}
+data_gdp <- read.csv(here("Daten", "Daten_input", "gdp-per-capita-worldbank", "gdp-per-capita-worldbank.csv"))
+data_happiness <- read.csv(here("Daten", "Daten_input", "happiness-cantril-ladder", "happiness-cantril-ladder.csv"))
+data_life_expectancy <- read.csv(here("Daten", "Daten_input", "life-expectancy", "life-expectancy.csv"))
+data_schooling <- read.csv(here("Daten", "Daten_input", "years-of-schooling", "years-of-schooling.csv"))
+```
+
+## Prepare data
+### Cleaning
+```{r}
+slice_sample(data_schooling, n=3)
+
+gdp_clean <- data_gdp %>%
+  select(country = Entity, 
+         iso_code = Code,
+         year = Year, 
+         gdp_per_capita = 4)
+
+happiness_clean <- data_happiness %>%
+  select(country = Entity, 
+         iso_code = Code,
+         year = Year, 
+         happiness_score = 4)
+
+life_clean <- data_life_expectancy %>%
+  select(country = Entity, 
+         iso_code = Code,
+         year = Year, 
+         life_expectancy_years = 4)
+
+schooling_clean <- data_schooling %>%
+  select(country = Entity, 
+         iso_code = Code,
+         year = Year, 
+         avg_schooling_years = 4)
+
+```
+
+
+```{r}
+glimpse(gdp_clean)
+glimpse(happiness_clean)
+glimpse(life_clean)
+glimpse(schooling_clean)
+```
+
+
+
+
+
+### Joining data sets
+```{r}
+countries_gdp <- distinct(data_gdp, Entity)
+countries_happy <- distinct(data_happiness, Entity)
+countries_life <- distinct(data_life_expectancy, Entity)
+countries_school <- distinct(data_schooling, Entity)
+
+countries_joined <- countries_gdp %>%
+  inner_join(countries_happy) %>%
+  inner_join(countries_life) %>%
+  inner_join(countries_school) %>%
+  rename(country = Entity)
+
+df_all <- gdp_clean %>%
+  full_join(schooling_clean, by=c("country", "iso_code", "year")) %>%
+  full_join(life_clean, by=c("country", "iso_code", "year")) %>%
+  full_join(happiness_clean, by=c("country", "iso_code", "year")) %>%
+  filter(country %in% countries_joined$country) %>%
+  group_by(country) %>%
+  arrange(country, year)
+
+```
+
+### Analysis Range:
+
+```{r}
+country_year_range <- df_all %>%
+  
+  filter(!is.na(happiness_score) & 
+         !is.na(avg_schooling_years) & 
+         !is.na(gdp_per_capita) & 
+         !is.na(life_expectancy_years)) %>%
+  
+  group_by(country) %>%
+  
+  summarise(
+    Min_Jahr = min(year, na.rm = TRUE),
+    Max_Jahr = max(year, na.rm = TRUE),
+    Anzahl_Datenpunkte = n()
+  ) %>%
+  ungroup()
+```
+--> 2011 - 2023 ist bei den meisten vorhanden
+
+Wir verewenden deshalb nur diese Werte
+```{r}
+df_all_filtered <- df_all %>% 
+  filter(between(year, 2011, 2023))
+```
+
+
+
+## Wir erstellen zwei separate Gruppen (Länder und Ländergruppen)
+```{r}
+df_all_countries <- df_all_filtered %>% filter(str_length(iso_code) == 3)
+
+df_all_groups <- df_all_filtered %>% filter(str_length(iso_code) != 3)
+```
+
+## Write files
+
+```{r}
+write.csv(df_all, file= here("Daten", "Daten_cleaned", "df_all.csv"), row.names=FALSE, quote=FALSE)
+write.csv(df_all_countries, file= here("Daten", "Daten_cleaned", "df_all_countries.csv"), row.names=FALSE, quote=FALSE) 
+write.csv(df_all_groups, file= here("Daten", "Daten_cleaned", "df_all_groups.csv"), row.names=FALSE, quote=FALSE) 
+```
+
+
+```{r}
+
+vis_miss(df_all)
+
+```
+
+```{r}
+
+# Step 1: Pivot longer values and filter
+df_long <- df_all %>%
+  filter(year > 1950) %>%
+  pivot_longer(
+    cols = -c(year, country, iso_code),
+    names_to = "variable",
+    values_to = "value"
+  )
+
+# Step 2: Calculate missing percentage per year-variable
+df_missing <- df_long %>%
+  group_by(year, variable) %>%
+  summarize(
+    missing_pct = mean(is.na(value)) * 100,  # proportion in percent
+    .groups = "drop"
+  )
+
+# Step 3: Plot with gradient scaled to percent
+ggplot(df_missing, aes(x = year, y = variable, fill = missing_pct)) +
+  geom_tile(color = "white") +
+  scale_fill_gradient(low = "white", high = "red", limits = c(0,100)) +
+  labs(fill = "Missing (%)") +
+  theme_minimal()
+
+```
+
+
+## Visualization
+
+### Scatter plot
+```{r}
+# Plot
+plot_title <- "Example Scatter plot"
+
+# inputs
+x_value <- "gdp_per_capita"
+y_value <- "life_expectancy_years"
+
+# filter
+year_min <- 2000
+year_max <- 2025
+
+country_selected <- c("Switzerland", "Albania") # several countries possible
+
+# prepare df
+df_plot <- df_all %>%
+#  filter(country == country_selected) %>%
+  filter(year > year_min & year < year_max)
+
+ggplot(data = df_plot, mapping = aes_string(x = x_value, y = y_value)) +
+  geom_point() +
+  labs(title = plot_title)
+```
+
+### Line plot
+```{r}
+# Plot
+plot_title <- "Example line chart"
+data_color <- "country"
+
+# inputs
+x_value <- "year"
+y_value <- "gdp_per_capita"
+
+# filter
+year_min <- 2000
+year_max <- 2025
+
+country_selected <- c("Switzerland", "China", "United States", "Kuwait") # several countries possible
+
+# prepare df
+df_plot <- df_all %>%
+  filter(country %in% country_selected) %>%
+  filter(year > year_min & year < year_max)
+
+ggplot(data = df_plot, mapping = aes_string(x = x_value, y = y_value, color = data_color)) +
+  geom_line() +
+  labs(title = plot_title)
+```
+
+### Stacked line plots per country
+```{r}
+# Plot
+plot_title <- "Example line chart"
+data_color <- "country"
+
+# inputs
+x_value <- "year"
+variables <- c("gdp_per_capita", "happiness_score", "avg_schooling_years", "life_expectancy_years")
+
+# filter
+year_min <- 2000
+year_max <- 2025
+
+country_selected <- "Switzerland" 
+
+# prepare df
+df_plot <- df_all %>%
+  filter(country == country_selected) %>%
+  filter(year > year_min & year < year_max) %>%
+  pivot_longer(
+    cols = variables, 
+    names_to = "variable", 
+    values_to = "value") 
+
+ggplot(data = df_plot, mapping = aes(x = year, y = value, color = variable)) +
+  geom_line() +
+  facet_wrap(~ variable, ncol = 1, scales = "free_y")
+  labs(title = plot_title)
+```
